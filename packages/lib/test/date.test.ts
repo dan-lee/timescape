@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import {
   add,
   daysInMonth,
@@ -274,5 +274,24 @@ describe("toggleAmPm", () => {
     date.setHours(14);
 
     expect(toggleAmPm(date, "pm").getHours()).toBe(14);
+  });
+});
+
+describe("days skipped by the time zone", () => {
+  const originalTimeZone = process.env.TZ;
+
+  afterEach(() => {
+    process.env.TZ = originalTimeZone;
+  });
+
+  // Kiritimati moved across the date line and had no Dec 31, 1994
+  test("do not shorten the month", () => {
+    process.env.TZ = "Pacific/Kiritimati";
+    expect(new Date(1994, 11, 31).getDate()).toBe(1);
+
+    expect(daysInMonth(new Date(1994, 11, 10))).toBe(31);
+
+    const date = set(new Date(1994, 10, 10), "months", 11);
+    expect([date.getMonth(), date.getDate()]).toEqual([11, 10]);
   });
 });

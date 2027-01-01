@@ -552,6 +552,29 @@ describe("timescape", () => {
     });
   });
 
+  it("should treat the Unix epoch as a date", async () => {
+    document.body.appendChild(container);
+    const epoch = new Date(0);
+
+    expect(new TimescapeManager(epoch).date).toEqual(epoch);
+
+    manager.date = 0;
+    expect(manager.date).toEqual(epoch);
+    expect(manager.ampm).toBe("am");
+
+    const fields = getFields();
+    expect(fields.years).toHaveValue("1970");
+
+    fields.seconds.focus();
+    await user.keyboard("{ArrowUp}");
+    expect(manager.date).toEqual(new Date(1000));
+    await user.keyboard("{ArrowDown}");
+    expect(manager.date).toEqual(epoch);
+
+    manager.minDate = new Date(5000);
+    expect(manager.date).toEqual(new Date(5000));
+  });
+
   it("should handle wheel events correctly", async () => {
     document.body.appendChild(container);
 
@@ -797,6 +820,50 @@ describe("timescape", () => {
       expect(fields.ampm).toHaveValue("AM");
     });
 
+    it.each([
+      [0, "{ArrowUp}", 1],
+      [11, "{ArrowUp}", 12],
+      [13, "{ArrowUp}", 14],
+      [23, "{ArrowUp}", 0],
+      [0, "{ArrowDown}", 23],
+      [12, "{ArrowDown}", 11],
+      [13, "{ArrowDown}", 12],
+    ])(
+      "should wrap from hour %i with %s to %i in 12-hour mode",
+      async (from, key, to) => {
+        document.body.appendChild(container);
+        manager.wrapAround = true;
+        manager.hour12 = true;
+        manager.date = new Date(2021, 11, 31, from, 5);
+
+        getFields().hours.focus();
+        await user.keyboard(key);
+        expect(manager.date).toEqual(new Date(2021, 11, 31, to, 5));
+      },
+    );
+
+    it("should not touch other fields if the step exceeds the range", async () => {
+      document.body.appendChild(container);
+      manager.wrapAround = true;
+      manager.date = new Date(2021, 11, 31, 13, 5);
+
+      const fields = getFields();
+
+      fields.minutes.step = "90";
+      fields.minutes.focus();
+      await user.keyboard("{ArrowDown}");
+      expect(manager.date).toEqual(new Date(2021, 11, 31, 13, 35));
+    });
+
+    it("should not change the year when using the wheel on am/pm", () => {
+      document.body.appendChild(container);
+      manager.wrapAround = true;
+      manager.wheelControl = true;
+
+      fireEvent.wheel(getFields().ampm, { deltaY: 1 });
+      expect(manager.date).toEqual(baseDate);
+    });
+
     it("should do nothing for years and ampm", async () => {
       document.body.appendChild(container);
       manager.wrapAround = true;
@@ -814,6 +881,40 @@ describe("timescape", () => {
   });
 
   describe("manual typing", () => {
+    it.each([
+      ["days", "0", false, new Date(2021, 5, 1, 13, 5)],
+      ["months", "0", false, new Date(2021, 0, 15, 13, 5)],
+      ["hours", "1", true, new Date(2021, 5, 15, 13, 5)],
+      ["hours", "0", true, new Date(2021, 5, 15, 12, 5)],
+    ] as const)(
+      "should only change %s when leaving the field after typing %s",
+      async (type, key, hour12, expected) => {
+        document.body.appendChild(container);
+        manager.hour12 = hour12;
+        manager.date = new Date(2021, 5, 15, 13, 5);
+
+        const { root, years } = getFields();
+
+        getByTestId(root, type).focus();
+        await user.keyboard(key);
+        years.focus();
+
+        await waitFor(() => expect(manager.date).toEqual(expected));
+      },
+    );
+
+    it("should stay on the same day when typing 24 as the hour", async () => {
+      document.body.appendChild(container);
+      manager.date = new Date(2021, 11, 31, 13, 5);
+
+      const fields = getFields();
+
+      fields.hours.focus();
+      await user.keyboard("24");
+      expect(fields.hours).toHaveValue("00");
+      expect(manager.date).toEqual(new Date(2021, 11, 31, 0, 5));
+    });
+
     it("should work with seconds", async () => {
       document.body.appendChild(container);
 

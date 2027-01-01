@@ -3,14 +3,20 @@ import type { DateType } from "./index";
 export const isSameSeconds = (ts1: number, ts2: number) =>
   Math.floor(ts1 / 1000) === Math.floor(ts2 / 1000);
 
+/** Unlike a truthiness check this accepts 0, the Unix epoch. */
+export const isTimestamp = (timestamp?: number): timestamp is number =>
+  timestamp !== undefined && !Number.isNaN(timestamp);
+
 const isLeapYear = (year: number) =>
   (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 
 const daysInYearMonth = (year: number, month: number) => {
-  // `new Date(year, …)` maps years 0-99 to 1900-1999, setFullYear doesn't
+  // `new Date(year, …)` maps years 0-99 to 1900-1999, setUTCFullYear doesn't.
+  // UTC because a time zone can skip the last day of a month altogether, like
+  // Pacific/Kiritimati did with Dec 31, 1994.
   const date = new Date(0);
-  date.setFullYear(year, month + 1, 0);
-  return date.getDate();
+  date.setUTCFullYear(year, month + 1, 0);
+  return date.getUTCDate();
 };
 
 export const daysInMonth = (date: Date) =>

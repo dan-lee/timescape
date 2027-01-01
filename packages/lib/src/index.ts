@@ -4,9 +4,17 @@ import {
   format,
   get,
   isSameSeconds,
+  isTimestamp,
   set,
   toggleAmPm,
 } from "./date";
+import {
+  isCompleteDigit,
+  parseTyped,
+  snapOffset,
+  toHours24,
+  wrapValue,
+} from "./segments";
 import {
   addElementListener,
   type Callback,
@@ -139,13 +147,15 @@ export class TimescapeManager implements Options {
       : undefined;
 
   get date(): Date | undefined {
-    return this.#timestamp && this.isCompleted()
+    return isTimestamp(this.#timestamp) && this.isCompleted()
       ? new Date(this.#timestamp)
       : undefined;
   }
 
   set date(nextDate: Date | number | string | undefined) {
-    this.#setExternalDate(nextDate ? new Date(nextDate) : undefined);
+    this.#setExternalDate(
+      nextDate || nextDate === 0 ? new Date(nextDate) : undefined,
+    );
   }
 
   constructor(initialDate?: Date, options?: Options) {
@@ -166,7 +176,7 @@ export class TimescapeManager implements Options {
     return new Proxy(this, {
       get: (target: this, property: keyof this & string) => {
         if (property === "ampm") {
-          if (!target.#timestamp) return undefined;
+          if (!isTimestamp(target.#timestamp)) return undefined;
           return new Date(target.#timestamp).getHours() < 12 ? "am" : "pm";
         }
 
@@ -183,7 +193,7 @@ export class TimescapeManager implements Options {
           case "maxDate":
             // minDate and maxDate are also calling updateDate to validate the date
             target[property] = nextValue;
-            if (target.#timestamp) {
+            if (isTimestamp(target.#timestamp)) {
               target.#setDate(new Date(target.#timestamp));
             }
             break;
@@ -348,7 +358,7 @@ export class TimescapeManager implements Options {
       autofocus,
       shadowElement,
       intermediateValue: "",
-      isUnset: !this.#timestamp && !this.disallowPartial,
+      isUnset: !isTimestamp(this.#timestamp) && !this.disallowPartial,
       listeners,
     } satisfies RegistryEntry);
 
@@ -416,8 +426,10 @@ export class TimescapeManager implements Options {
   };
 
   get #currentDate(): Date {
-    if (this.#timestamp) return new Date(this.#timestamp);
-    if (this.#prevTimestamp) return new Date(this.#prevTimestamp);
+    if (isTimestamp(this.#timestamp)) return new Date(this.#timestamp);
+    if (isTimestamp(this.#prevTimestamp)) {
+      return new Date(this.#prevTimestamp);
+    }
     return new Date();
   }
 
@@ -442,7 +454,7 @@ export class TimescapeManager implements Options {
                   : 1,
               "0",
             )
-      : ts
+      : isTimestamp(ts)
         ? format(new Date(ts), type, this.hour12, this.digits)
         : "";
   }
@@ -451,7 +463,8 @@ export class TimescapeManager implements Options {
     const ranges = {
       seconds: 60,
       minutes: 60,
-      hours: this.hour12 ? 12 : 24,
+      // Also in 12-hour mode, 11 AM is followed by 12 PM
+      hours: 24,
       months: 12,
       milliseconds: 1000,
     } as const;
@@ -460,34 +473,31 @@ export class TimescapeManager implements Options {
 
     // doesn't make sense to wrap these around
     if (type === "years" || type === "am/pm") {
-      return add(date, "years", step);
+      return add(date, type, step);
     }
 
     if (type === "days") {
       const daysMonth = daysInMonth(date);
-      const newValue =
-        ((date.getDate() + step - 1 + daysMonth) % daysMonth) + 1;
-      date.setDate(newValue);
+      date.setDate(wrapValue(date.getDate() - 1, step, daysMonth) + 1);
     } else {
-      const newValue = (get(date, type) + step + ranges[type]) % ranges[type];
-      date = set(date, type, newValue);
+      date = set(date, type, wrapValue(get(date, type), step, ranges[type]));
     }
     return date;
   }
 
   #clearIntermediateState(registryEntry: RegistryEntry) {
     const { intermediateValue, type } = registryEntry;
-    if (intermediateValue) {
-      this.#setUserDate(
-        set(
-          this.#currentDate,
-          type,
-          type === "months"
-            ? Number(intermediateValue) - 1
-            : Number(intermediateValue),
-        ),
-        type,
-      );
+    if (intermediateValue && type !== "am/pm") {
+      const date = this.#currentDate;
+      let value = parseTyped(type, intermediateValue, this.hour12);
+
+      // JS months are 0-based
+      if (type === "months") value -= 1;
+      if (type === "hours" && this.hour12) {
+        value = toHours24(value, date.getHours() >= 12);
+      }
+
+      this.#setUserDate(set(date, type, value), type);
       registryEntry.intermediateValue = "";
       this.#cursorPosition = 0;
     }
@@ -526,13 +536,11 @@ export class TimescapeManager implements Options {
 
         let step: number;
         if (this.snapToStep) {
-          const value = get(date, type);
-
-          if (e.key === "ArrowUp") {
-            step = Math.ceil((value + 1) / elementStep) * elementStep - value;
-          } else {
-            step = Math.floor((value - 1) / elementStep) * elementStep - value;
-          }
+          step = snapOffset(
+            get(date, type),
+            elementStep,
+            key === "ArrowUp" ? "up" : "down",
+          );
         } else {
           const factor = e.key === "ArrowUp" ? 1 : -1;
 
@@ -572,7 +580,9 @@ export class TimescapeManager implements Options {
         if (this.disallowPartial) return;
 
         registryEntry.isUnset = true;
-        if (this.#timestamp) this.#prevTimestamp = this.#timestamp;
+        if (isTimestamp(this.#timestamp)) {
+          this.#prevTimestamp = this.#timestamp;
+        }
         this.#setDate(undefined);
         this.#syncElement(inputElement);
         break;
@@ -588,7 +598,9 @@ export class TimescapeManager implements Options {
 
         if (!registryEntry.intermediateValue) {
           registryEntry.isUnset = true;
-          if (this.#timestamp) this.#prevTimestamp = this.#timestamp;
+          if (isTimestamp(this.#timestamp)) {
+            this.#prevTimestamp = this.#timestamp;
+          }
           this.#setDate(undefined);
         }
         this.#syncElement(inputElement);
@@ -624,17 +636,14 @@ export class TimescapeManager implements Options {
               setIntermediateValue(key);
 
               // When the user types a number greater than 3, we can assume they're done typing the day
-              if (number > 3) {
+              if (isCompleteDigit(type, number)) {
                 setValue("days", number);
                 this.#focusNextField(type);
               } else {
                 this.#cursorPosition = 1;
               }
             } else {
-              const typedValue = Math.max(
-                1,
-                Math.min(Number(intermediateValue + key), 31),
-              );
+              const typedValue = parseTyped(type, intermediateValue + key);
               // Between 1 and days in month for the current year
               setValue(
                 "days",
@@ -650,20 +659,15 @@ export class TimescapeManager implements Options {
               setIntermediateValue(key);
 
               // When the user types a number greater than 1, we can assume they're done typing the month
-              if (number > 1) {
+              if (isCompleteDigit(type, number)) {
                 setValue("months", number - 1);
                 this.#focusNextField(type);
               } else {
                 this.#cursorPosition = 1;
               }
             } else {
-              const finalValue = Math.max(
-                0,
-                // Subtract 1 because JS months are 0-based
-                // Prevent negative so years are not wrapped around
-                Math.min(Number(intermediateValue + key), 12) - 1,
-              );
-              setValue("months", finalValue);
+              // Subtract 1 because JS months are 0-based
+              setValue("months", parseTyped(type, intermediateValue + key) - 1);
               this.#focusNextField(type);
             }
             break;
@@ -676,7 +680,7 @@ export class TimescapeManager implements Options {
 
               // When we have 4 digits, update the actual year
               if (this.#cursorPosition === 4) {
-                setValue("years", Number(newValue));
+                setValue("years", parseTyped(type, newValue));
                 this.#focusNextField(type);
               }
             }
@@ -687,29 +691,30 @@ export class TimescapeManager implements Options {
             if (this.#cursorPosition === 0) {
               setIntermediateValue(key);
 
-              const maxFirstDigit = this.hour12 ? 1 : 2;
               // When the user types a number greater than 1/2 , we can assume they're done typing the hours
-              if (number > maxFirstDigit) {
+              if (isCompleteDigit(type, number, this.hour12)) {
                 // If the current time is PM, we need to add 12 to the hours to keep it PM
-                setValue("hours", this.hour12 && isPM ? number + 12 : number);
+                setValue(
+                  "hours",
+                  this.hour12 ? toHours24(number, isPM) : number,
+                );
                 this.#focusNextField(type);
                 break;
               }
 
               this.#cursorPosition = 1;
             } else {
-              const inputValue = Number(intermediateValue + key);
-              const maxHours = this.hour12 ? 12 : 24;
-
-              let finalValue = inputValue > maxHours ? number : inputValue;
+              const typedValue = parseTyped(
+                type,
+                intermediateValue + key,
+                this.hour12,
+              );
 
               // Keep AM/PM like before
-              if (this.hour12) {
-                const date = set(this.#currentDate, "hours", finalValue);
-                finalValue = toggleAmPm(date, isPM ? "pm" : "am").getHours();
-              }
-
-              setValue("hours", finalValue);
+              setValue(
+                "hours",
+                this.hour12 ? toHours24(typedValue, isPM) : typedValue,
+              );
               this.#focusNextField(type);
             }
             break;
@@ -720,15 +725,14 @@ export class TimescapeManager implements Options {
               setIntermediateValue(key);
 
               // When the user types a number greater than 5, we can assume they're done typing the minutes
-              if (number > 5) {
+              if (isCompleteDigit(type, number)) {
                 setValue(type, number);
                 this.#focusNextField(type);
               } else {
                 this.#cursorPosition = 1;
               }
             } else {
-              const finalValue = Math.min(Number(intermediateValue + key), 59);
-              setValue(type, finalValue);
+              setValue(type, parseTyped(type, intermediateValue + key));
               this.#focusNextField(type, 1);
             }
             break;
@@ -739,7 +743,7 @@ export class TimescapeManager implements Options {
               this.#cursorPosition += 1;
 
               if (this.#cursorPosition === 3) {
-                setValue("milliseconds", Number(newValue));
+                setValue("milliseconds", parseTyped(type, newValue));
                 this.#focusNextField(type);
               }
             }
@@ -953,7 +957,9 @@ export class TimescapeManager implements Options {
       this.#rangeMaxDate = date;
     }
 
-    if (this.#timestamp) this.#setDate(new Date(this.#timestamp));
+    if (isTimestamp(this.#timestamp)) {
+      this.#setDate(new Date(this.#timestamp));
+    }
   }
 
   /**
@@ -999,7 +1005,7 @@ export class TimescapeManager implements Options {
 
     // For partial dates, check if seconds are the same
     if (
-      this.#timestamp &&
+      isTimestamp(this.#timestamp) &&
       isSameSeconds(newTimestamp, this.#timestamp) &&
       !this.isCompleted()
     ) {
