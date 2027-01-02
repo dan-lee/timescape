@@ -7,5 +7,3 @@ allowBuilds:
   "@ffprobe-installer/linux-x64": true
   "@swc/core": true
   esbuild: true
-patchedDependencies:
-  tsup@8.5.1: patches/tsup@8.5.1.patch
