@@ -552,6 +552,162 @@ describe("timescape", () => {
     });
   });
 
+  it("should finish a half typed value before using the wheel", async () => {
+    document.body.appendChild(container);
+    manager.wheelControl = true;
+    manager.date = new Date(2021, 5, 15, 13, 5);
+
+    const { minutes, years } = getFields();
+
+    minutes.focus();
+    await user.keyboard("2");
+    fireEvent.wheel(minutes, { deltaY: 1 });
+    expect(minutes).toHaveValue("03");
+    expect(manager.date).toEqual(new Date(2021, 5, 15, 13, 3));
+
+    years.focus();
+    await new Promise(requestAnimationFrame);
+    expect(manager.date).toEqual(new Date(2021, 5, 15, 13, 3));
+  });
+
+  it("should not step past the year 9999", async () => {
+    document.body.appendChild(container);
+    manager.wheelControl = true;
+    manager.date = new Date(9998, 5, 15);
+
+    const { years } = getFields();
+
+    years.step = "5";
+    years.focus();
+    await user.keyboard("{ArrowUp}");
+    expect(years).toHaveValue("9999");
+
+    await user.keyboard("{ArrowUp}");
+    fireEvent.wheel(years, { deltaY: 1 });
+    expect(years).toHaveValue("9999");
+
+    await user.keyboard("{ArrowDown}");
+    expect(years).toHaveValue("9994");
+  });
+
+  it("should keep the announced limits up to date", async () => {
+    document.body.appendChild(container);
+    manager.date = new Date(2024, 0, 10, 9);
+
+    const { days, months, hours } = getFields();
+    expect(days).toHaveAttribute("aria-valuemax", "31");
+
+    months.focus();
+    await user.keyboard("{ArrowUp}");
+    expect(days).toHaveValue("10");
+    expect(days).toHaveAttribute("aria-valuemax", "29");
+
+    expect(hours).toHaveAttribute("aria-valuemin", "0");
+    expect(hours).toHaveAttribute("aria-valuemax", "23");
+
+    manager.hour12 = true;
+    expect(hours).toHaveValue("09");
+    expect(hours).toHaveAttribute("aria-valuemin", "1");
+    expect(hours).toHaveAttribute("aria-valuemax", "12");
+  });
+
+  it.each([
+    ["days", "0", "01"],
+    ["months", "0", "01"],
+    ["years", "20", "0020"],
+  ])(
+    "should show the committed value when leaving %s after typing %s",
+    async (type, keys, expected) => {
+      document.body.appendChild(container);
+      manager.date = new Date(2021, 0, 1, 13, 5);
+
+      const { root, minutes } = getFields();
+      const input = getByTestId(root, type);
+
+      input.focus();
+      await user.keyboard(keys);
+      minutes.focus();
+
+      await waitFor(() => expect(input).toHaveValue(expected));
+    },
+  );
+
+  it("should fill an empty field with the first arrow key when using snapToStep", async () => {
+    const manager = new TimescapeManager(undefined, { snapToStep: true });
+    const container = register(manager, ["minutes"]);
+    document.body.appendChild(container);
+
+    const minutes = getByTestId(container, "minutes");
+    minutes.focus();
+    await user.keyboard("{ArrowUp}");
+
+    expect(minutes).not.toHaveValue("");
+    expect(manager.date?.getTime()).not.toBeNaN();
+    expect(manager.date).toBeDefined();
+  });
+
+  it.each([0, Date.UTC(2021, 5, 15, 13, 5)])(
+    "should keep milliseconds typed while other fields are empty (%i)",
+    async (timestamp) => {
+      const manager = new TimescapeManager(new Date(timestamp));
+      const container = register(manager, ["seconds", "milliseconds"]);
+      document.body.appendChild(container);
+
+      getByTestId(container, "seconds").focus();
+      await user.keyboard("{Delete}");
+      getByTestId(container, "milliseconds").focus();
+      await user.keyboard("000");
+      getByTestId(container, "milliseconds").focus();
+      await user.keyboard("123");
+      getByTestId(container, "seconds").focus();
+      await user.keyboard("00");
+
+      expect(manager.date).toEqual(new Date(timestamp + 123));
+    },
+  );
+
+  it("should emit when cleared fields are filled with the same values again", async () => {
+    document.body.appendChild(container);
+    const onChange = vi.fn();
+    manager.on("changeDate", onChange);
+
+    const { minutes, seconds } = getFields();
+    minutes.focus();
+    await user.keyboard("{Delete}");
+    seconds.focus();
+    await user.keyboard("{Delete}");
+    minutes.focus();
+    await user.keyboard("59");
+    seconds.focus();
+    await user.keyboard("59");
+
+    expect(manager.date).toEqual(baseDate);
+    expect(onChange).toHaveBeenLastCalledWith(baseDate);
+  });
+
+  it("should treat the Unix epoch as a date", async () => {
+    document.body.appendChild(container);
+    const epoch = new Date(0);
+
+    expect(new TimescapeManager(epoch).date).toEqual(epoch);
+
+    manager.date = 0;
+    expect(manager.date).toEqual(epoch);
+    expect(manager.ampm).toBe("am");
+
+    const fields = getFields();
+    expect(fields.years).toHaveValue("1970");
+
+    fields.seconds.focus();
+    await user.keyboard("{ArrowUp}");
+    expect(manager.date).toEqual(new Date(1000));
+    await user.keyboard("{ArrowDown}");
+    expect(manager.date).toEqual(epoch);
+
+    manager.minDate = new Date(5000);
+    expect(manager.date).toEqual(new Date(5000));
+  });
+
   it("should handle wheel events correctly", async () => {
     document.body.appendChild(container);
 
@@ -797,6 +953,50 @@ describe("timescape", () => {
       expect(fields.ampm).toHaveValue("AM");
     });
 
+    it.each([
+      [0, "{ArrowUp}", 1],
+      [11, "{ArrowUp}", 12],
+      [13, "{ArrowUp}", 14],
+      [23, "{ArrowUp}", 0],
+      [0, "{ArrowDown}", 23],
+      [12, "{ArrowDown}", 11],
+      [13, "{ArrowDown}", 12],
+    ])(
+      "should wrap from hour %i with %s to %i in 12-hour mode",
+      async (from, key, to) => {
+        document.body.appendChild(container);
+        manager.wrapAround = true;
+        manager.hour12 = true;
+        manager.date = new Date(2021, 11, 31, from, 5);
+
+        getFields().hours.focus();
+        await user.keyboard(key);
+        expect(manager.date).toEqual(new Date(2021, 11, 31, to, 5));
+      },
+    );
+
+    it("should not touch other fields if the step exceeds the range", async () => {
+      document.body.appendChild(container);
+      manager.wrapAround = true;
+      manager.date = new Date(2021, 11, 31, 13, 5);
+
+      const fields = getFields();
+
+      fields.minutes.step = "90";
+      fields.minutes.focus();
+      await user.keyboard("{ArrowDown}");
+      expect(manager.date).toEqual(new Date(2021, 11, 31, 13, 35));
+    });
+
+    it("should not change the year when using the wheel on am/pm", () => {
+      document.body.appendChild(container);
+      manager.wrapAround = true;
+      manager.wheelControl = true;
+
+      fireEvent.wheel(getFields().ampm, { deltaY: 1 });
+      expect(manager.date).toEqual(baseDate);
+    });
+
     it("should do nothing for years and ampm", async () => {
       document.body.appendChild(container);
       manager.wrapAround = true;
@@ -814,6 +1014,40 @@ describe("timescape", () => {
   });
 
   describe("manual typing", () => {
+    it.each([
+      ["days", "0", false, new Date(2021, 5, 1, 13, 5)],
+      ["months", "0", false, new Date(2021, 0, 15, 13, 5)],
+      ["hours", "1", true, new Date(2021, 5, 15, 13, 5)],
+      ["hours", "0", true, new Date(2021, 5, 15, 12, 5)],
+    ] as const)(
+      "should only change %s when leaving the field after typing %s",
+      async (type, key, hour12, expected) => {
+        document.body.appendChild(container);
+        manager.hour12 = hour12;
+        manager.date = new Date(2021, 5, 15, 13, 5);
+
+        const { root, years } = getFields();
+
+        getByTestId(root, type).focus();
+        await user.keyboard(key);
+        years.focus();
+
+        await waitFor(() => expect(manager.date).toEqual(expected));
+      },
+    );
+
+    it("should stay on the same day when typing 24 as the hour", async () => {
+      document.body.appendChild(container);
+      manager.date = new Date(2021, 11, 31, 13, 5);
+
+      const fields = getFields();
+
+      fields.hours.focus();
+      await user.keyboard("24");
+      expect(fields.hours).toHaveValue("00");
+      expect(manager.date).toEqual(new Date(2021, 11, 31, 0, 5));
+    });
+
     it("should work with seconds", async () => {
       document.body.appendChild(container);
 
