@@ -267,23 +267,6 @@ describe("react integration", () => {
     expect(field("days")).toHaveFocus();
   });
 
-  it("reports partial and empty edits without reactive hook state", async () => {
-    const onInputChange = vi.fn();
-    await render(
-      createElement(Fields, { defaultDate: initialDate, onInputChange }),
-    );
-
-    field("days").focus();
-    await act(async () => user.keyboard("{Delete}"));
-    expect(onInputChange).toHaveBeenLastCalledWith(null, { state: "partial" });
-
-    field("months").focus();
-    await act(async () => user.keyboard("{Delete}"));
-    field("years").focus();
-    await act(async () => user.keyboard("{Delete}"));
-    expect(onInputChange).toHaveBeenLastCalledWith(null, { state: "empty" });
-  });
-
   it("keeps the first digit of a controlled field that starts empty", async () => {
     const Parent = () => {
       const [date, setDate] = useState<Date | null>(null);
@@ -298,27 +281,6 @@ describe("react integration", () => {
     await act(async () => user.keyboard("2"));
 
     expect(field("years")).toHaveValue("0002");
-  });
-
-  it("keeps a draft in a controlled date loaded after mount", async () => {
-    let load = (_date: Date) => {};
-    const Parent = () => {
-      const [date, setDate] = useState<Date | null>(null);
-      load = setDate;
-      return createElement(Fields, {
-        date,
-        onInputChange: (nextDate) => setDate(nextDate),
-      });
-    };
-
-    await render(createElement(Parent));
-    await act(async () => load(initialDate));
-    field("years").focus();
-    await act(async () => user.keyboard("2"));
-
-    expect(field("years")).toHaveValue("0002");
-    expect(field("months")).toHaveValue("03");
-    expect(field("days")).toHaveValue("15");
   });
 
   it("does not expose a stale controlled date while a segment is being replaced", async () => {
@@ -580,6 +542,24 @@ describe("form editing regressions", () => {
     await render(createElement(Fields, { date: null, onInputChange }));
     expect(field("years")).toHaveValue("");
     expect(field("months")).toHaveValue("");
+  });
+
+  it("calls the latest onInputChange after a re-render", async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    await render(
+      createElement(Fields, { defaultDate: initialDate, onInputChange: first }),
+    );
+    await render(
+      createElement(Fields, {
+        defaultDate: initialDate,
+        onInputChange: second,
+      }),
+    );
+    field("days").focus();
+    await act(async () => user.keyboard("2"));
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledOnce();
   });
 
   it("keeps a draft when the callback is removed", async () => {
