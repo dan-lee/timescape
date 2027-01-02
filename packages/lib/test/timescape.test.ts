@@ -611,6 +611,80 @@ describe("timescape", () => {
     expect(hours).toHaveAttribute("aria-valuemax", "12");
   });
 
+  it.each([
+    ["days", "0", "01"],
+    ["months", "0", "01"],
+    ["years", "20", "0020"],
+  ])(
+    "should show the committed value when leaving %s after typing %s",
+    async (type, keys, expected) => {
+      document.body.appendChild(container);
+      manager.date = new Date(2021, 0, 1, 13, 5);
+
+      const { root, minutes } = getFields();
+      const input = getByTestId(root, type);
+
+      input.focus();
+      await user.keyboard(keys);
+      minutes.focus();
+
+      await waitFor(() => expect(input).toHaveValue(expected));
+    },
+  );
+
+  it("should fill an empty field with the first arrow key when using snapToStep", async () => {
+    const manager = new TimescapeManager(undefined, { snapToStep: true });
+    const container = register(manager, ["minutes"]);
+    document.body.appendChild(container);
+
+    const minutes = getByTestId(container, "minutes");
+    minutes.focus();
+    await user.keyboard("{ArrowUp}");
+
+    expect(minutes).not.toHaveValue("");
+    expect(manager.date?.getTime()).not.toBeNaN();
+    expect(manager.date).toBeDefined();
+  });
+
+  it.each([0, Date.UTC(2021, 5, 15, 13, 5)])(
+    "should keep milliseconds typed while other fields are empty (%i)",
+    async (timestamp) => {
+      const manager = new TimescapeManager(new Date(timestamp));
+      const container = register(manager, ["seconds", "milliseconds"]);
+      document.body.appendChild(container);
+
+      getByTestId(container, "seconds").focus();
+      await user.keyboard("{Delete}");
+      getByTestId(container, "milliseconds").focus();
+      await user.keyboard("000");
+      getByTestId(container, "milliseconds").focus();
+      await user.keyboard("123");
+      getByTestId(container, "seconds").focus();
+      await user.keyboard("00");
+
+      expect(manager.date).toEqual(new Date(timestamp + 123));
+    },
+  );
+
+  it("should emit when cleared fields are filled with the same values again", async () => {
+    document.body.appendChild(container);
+    const onChange = vi.fn();
+    manager.on("changeDate", onChange);
+
+    const { minutes, seconds } = getFields();
+    minutes.focus();
+    await user.keyboard("{Delete}");
+    seconds.focus();
+    await user.keyboard("{Delete}");
+    minutes.focus();
+    await user.keyboard("59");
+    seconds.focus();
+    await user.keyboard("59");
+
+    expect(manager.date).toEqual(baseDate);
+    expect(onChange).toHaveBeenLastCalledWith(baseDate);
+  });
+
   it("should treat the Unix epoch as a date", async () => {
     document.body.appendChild(container);
     const epoch = new Date(0);

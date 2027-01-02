@@ -1,22 +1,29 @@
 import type { DateType } from "./index";
 
-export const isSameSeconds = (ts1: number, ts2: number) =>
-  Math.floor(ts1 / 1000) === Math.floor(ts2 / 1000);
-
 /** Unlike a truthiness check this accepts 0, the Unix epoch. */
 export const isTimestamp = (timestamp?: number): timestamp is number =>
   timestamp !== undefined && !Number.isNaN(timestamp);
 
-const isLeapYear = (year: number) =>
-  (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-
 const daysInYearMonth = (year: number, month: number) => {
-  // `new Date(year, …)` maps years 0-99 to 1900-1999, setUTCFullYear doesn't.
-  // UTC because a time zone can skip the last day of a month altogether, like
-  // Pacific/Kiritimati did with Dec 31, 1994.
-  const date = new Date(0);
-  date.setUTCFullYear(year, month + 1, 0);
-  return date.getUTCDate();
+  // `new Date(year, …)` maps years 0-99 to 1900-1999, setFullYear doesn't
+  const utc = new Date(0);
+  utc.setUTCFullYear(year, month + 1, 0);
+  const lastDay = utc.getUTCDate();
+
+  // A time zone can skip the last day altogether, like Pacific/Kiritimati did
+  // with Dec 31, 1994. It then overflows into the next month.
+  const local = new Date(0);
+  local.setFullYear(year, month, lastDay);
+  return local.getDate() === lastDay ? lastDay : lastDay - 1;
+};
+
+/** Moves to another month, keeping the day unless the month is too short. */
+const setYearMonth = (date: Date, year: number, month: number) => {
+  date.setFullYear(
+    year,
+    month,
+    Math.min(date.getDate(), daysInYearMonth(year, month)),
+  );
 };
 
 export const daysInMonth = (date: Date) =>
@@ -30,29 +37,12 @@ export const add = (date: Date, type: DateType, amount: number) => {
     case "days":
       newDate.setDate(newDate.getDate() + amount);
       break;
-    case "months": {
-      const dayOfMonth = newDate.getDate();
-      newDate.setMonth(newDate.getMonth() + amount);
-
-      // Check if the day of the month has changed after adding the months,
-      // which may happen due to different number of days in different months
-      if (newDate.getDate() !== dayOfMonth) {
-        newDate.setDate(0);
-      }
+    case "months":
+      setYearMonth(newDate, newDate.getFullYear(), newDate.getMonth() + amount);
       break;
-    }
-    case "years": {
-      const isLeapDay = newDate.getMonth() === 1 && newDate.getDate() === 29;
-
-      newDate.setFullYear(newDate.getFullYear() + amount);
-
-      // If original date was a leap day (Feb 29) and the year of the new date
-      // isn't a leap year then adjust the new date to Feb 28
-      if (isLeapDay && !isLeapYear(newDate.getFullYear())) {
-        newDate.setMonth(1, 28);
-      }
+    case "years":
+      setYearMonth(newDate, newDate.getFullYear() + amount, newDate.getMonth());
       break;
-    }
     case "hours":
       newDate.setHours(newDate.getHours() + amount);
       break;
@@ -77,27 +67,12 @@ export const set = (date: Date, type: DateType, value: number) => {
     case "days":
       newDate.setDate(value);
       break;
-    case "months": {
-      // Set the day of the month to the minimum of the current day of the month
-      // and the last day of the new month
-      const currentDay = newDate.getDate();
-      const daysInNewMonth = daysInYearMonth(newDate.getFullYear(), value);
-      newDate.setDate(Math.min(currentDay, daysInNewMonth));
-      newDate.setMonth(value);
+    case "months":
+      setYearMonth(newDate, newDate.getFullYear(), value);
       break;
-    }
-    case "years": {
-      const isLeapDay = newDate.getMonth() === 1 && newDate.getDate() === 29;
-
-      newDate.setFullYear(value);
-
-      // Same as `add`: clamp Feb 29 to Feb 28 when the new year isn't a leap
-      // year, instead of letting the Date overflow to Mar 1
-      if (isLeapDay && !isLeapYear(value)) {
-        newDate.setMonth(1, 28);
-      }
+    case "years":
+      setYearMonth(newDate, value, newDate.getMonth());
       break;
-    }
     case "hours":
       newDate.setHours(value);
       break;

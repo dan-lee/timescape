@@ -1,13 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import {
-  add,
-  daysInMonth,
-  format,
-  get,
-  isSameSeconds,
-  set,
-  toggleAmPm,
-} from "../src/date";
+import { add, daysInMonth, format, get, set, toggleAmPm } from "../src/date";
 
 describe("date helper", () => {
   test("set days", () => {
@@ -50,16 +42,6 @@ describe("date helper", () => {
     const date = new Date("2021-12-31T21:59:59.000Z");
     const newDate = set(date, "am/pm", 9);
     expect(newDate.toISOString()).toEqual("2021-12-31T09:59:59.000Z");
-  });
-
-  test("isSameSeconds", () => {
-    const ts1 = Date.UTC(2022, 0, 1, 0, 0, 0, 500);
-    const ts2 = Date.UTC(2022, 0, 1, 0, 0, 0, 800);
-    expect(isSameSeconds(ts1, ts2)).toBeTruthy();
-
-    const ts3 = Date.UTC(2022, 0, 1, 0, 0, 0, 500);
-    const ts4 = Date.UTC(2022, 0, 1, 0, 0, 1, 200);
-    expect(isSameSeconds(ts3, ts4)).toBeFalsy();
   });
 
   test("daysInMonth", () => {
@@ -289,9 +271,28 @@ describe("days skipped by the time zone", () => {
     process.env.TZ = "Pacific/Kiritimati";
     expect(new Date(1994, 11, 31).getDate()).toBe(1);
 
-    expect(daysInMonth(new Date(1994, 11, 10))).toBe(31);
+    // The last day that exists
+    expect(daysInMonth(new Date(1994, 11, 10))).toBe(30);
 
-    const date = set(new Date(1994, 10, 10), "months", 11);
-    expect([date.getMonth(), date.getDate()]).toEqual([11, 10]);
+    const parts = (date: Date) => [
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+    ];
+    expect(parts(set(new Date(1994, 10, 10), "months", 11))).toEqual([
+      1994, 11, 10,
+    ]);
+    expect(parts(set(new Date(1994, 9, 31), "months", 11))).toEqual([
+      1994, 11, 30,
+    ]);
+    expect(parts(add(new Date(1994, 9, 31), "months", 2))).toEqual([
+      1994, 11, 30,
+    ]);
+    expect(parts(set(new Date(1993, 11, 31), "years", 1994))).toEqual([
+      1994, 11, 30,
+    ]);
+    expect(parts(add(new Date(1993, 11, 31), "years", 1))).toEqual([
+      1994, 11, 30,
+    ]);
   });
 });

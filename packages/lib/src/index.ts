@@ -3,7 +3,6 @@ import {
   daysInMonth,
   format,
   get,
-  isSameSeconds,
   isTimestamp,
   set,
   toggleAmPm,
@@ -96,6 +95,8 @@ export class TimescapeManager implements Options {
   #timestamp: number | undefined;
   // The previous timestamp is used to render partial dates when a field has been cleared.
   #prevTimestamp: number | undefined;
+  // What listeners know, a partial date is not emitted
+  #emittedTimestamp: number | undefined;
   // Bounds owned by `marry()`, kept apart from the user supplied minDate/maxDate.
   #rangeMinDate: Date | undefined;
   #rangeMaxDate: Date | undefined;
@@ -163,6 +164,7 @@ export class TimescapeManager implements Options {
 
   constructor(initialDate?: Date, options?: Options) {
     this.#timestamp = initialDate?.getTime();
+    this.#emittedTimestamp = this.#timestamp;
     this.#pubsub = createPubSub<Events>();
 
     if (options) {
@@ -510,9 +512,11 @@ export class TimescapeManager implements Options {
         value = toHours24(value, date.getHours() >= 12);
       }
 
-      this.#setUserDate(set(date, type, value), type);
       registryEntry.intermediateValue = "";
       this.#cursorPosition = 0;
+      this.#setUserDate(set(date, type, value), type);
+      // The date may be unchanged or still incomplete, which emits nothing
+      this.#syncAllElements();
     }
   }
 
@@ -548,7 +552,7 @@ export class TimescapeManager implements Options {
         }
 
         let step: number;
-        if (this.snapToStep) {
+        if (this.snapToStep && elementStep !== 0) {
           step = snapOffset(
             get(date, type),
             elementStep,
@@ -1010,6 +1014,7 @@ export class TimescapeManager implements Options {
       // Only emit if actually changing from a value to undefined
       if (this.#timestamp !== undefined) {
         this.#timestamp = undefined;
+        this.#emittedTimestamp = undefined;
         this.#pubsub.emit("changeDate", undefined);
       }
       return;
@@ -1018,24 +1023,22 @@ export class TimescapeManager implements Options {
     const validatedDate = this.#clampDate(date);
     const newTimestamp = validatedDate.getTime();
 
-    // For partial dates, check if seconds are the same
-    if (
-      isTimestamp(this.#timestamp) &&
-      isSameSeconds(newTimestamp, this.#timestamp) &&
-      !this.isCompleted()
-    ) {
-      return;
-    }
+    const isCompleted = this.isCompleted();
 
-    // For complete dates, check exact timestamp match to prevent infinite loops
-    if (this.#timestamp === newTimestamp && this.isCompleted()) {
+    // Prevents infinite loops. The same date still has to be emitted if it was
+    // incomplete before.
+    if (
+      this.#timestamp === newTimestamp &&
+      (!isCompleted || this.#emittedTimestamp === newTimestamp)
+    ) {
       return;
     }
 
     this.#timestamp = newTimestamp;
     this.#prevTimestamp = undefined;
 
-    if (!this.isCompleted()) return;
+    if (!isCompleted) return;
+    this.#emittedTimestamp = newTimestamp;
     this.#pubsub.emit("changeDate", validatedDate);
   }
 
