@@ -262,7 +262,7 @@ describe("blur", () => {
       events.push("blur");
     });
 
-    // All within one frame, before any focusout commit has run.
+    // Move through both inputs in the same task.
     field("years").focus();
     fireEvent.keyDown(field("years"), { key: "1" });
     field("months").focus();
@@ -397,6 +397,7 @@ describe("controlled editing state", () => {
     const binding = bindDate(manager, {
       controlled: true,
       getDate: () => rendered,
+      requestRender: vi.fn(),
       setDate: () => {},
       onDateChange: (date) => {
         pending = date ?? undefined;
@@ -508,6 +509,7 @@ describe("controlled editing state", () => {
     const binding = bindDate(manager, {
       controlled: true,
       getDate: () => initialDate,
+      requestRender: vi.fn(),
       setDate: () => {},
       onInputChange: () => {},
     });
@@ -519,4 +521,144 @@ describe("controlled editing state", () => {
     expect(field("years")).toHaveValue("0002");
     expect(field("months")).toHaveValue("01");
   });
+});
+
+describe("form editing regressions", () => {
+  it.each(["immediate", "deferred"])(
+    "preserves other fields on %s parent updates from onDateChange",
+    (timing) => {
+      const manager = new TimescapeManager(initialDate);
+      const field = register(manager, ["years", "days"]);
+      let parent: Date | undefined = initialDate;
+      const onInputChange = vi.fn();
+      const binding = bindDate(manager, {
+        controlled: true,
+        getDate: () => parent,
+        setDate: vi.fn(),
+        onDateChange(date) {
+          parent = date ?? undefined;
+          if (timing === "immediate") binding.sync(parent);
+        },
+        onInputChange,
+      });
+      fireEvent.keyDown(field("days"), { key: "Delete" });
+      if (timing === "deferred") binding.sync(parent);
+      expect(field("years")).toHaveValue("2026");
+      expect(onInputChange).toHaveBeenCalledWith(null, { state: "partial" });
+    },
+  );
+
+  it("accepts a later clear when the parent ignored a partial edit", () => {
+    const manager = new TimescapeManager(initialDate);
+    const field = register(manager, ["years", "days"]);
+    let parent: Date | undefined = initialDate;
+    const binding = bindDate(manager, {
+      controlled: true,
+      getDate: () => parent,
+      setDate: vi.fn(),
+      onInputChange: vi.fn(),
+    });
+    fireEvent.keyDown(field("years"), { key: "2" });
+    parent = undefined;
+    binding.sync(parent);
+    expect(field("years")).toHaveValue("");
+    expect(field("days")).toHaveValue("");
+  });
+
+  it("keeps the other segments when a changeDate listener writes back the value", () => {
+    const manager = new TimescapeManager(initialDate);
+    const field = register(manager, ["years", "days"]);
+    manager.on("changeDate", (date) => {
+      manager.date = date;
+    });
+    fireEvent.keyDown(field("days"), { key: "Delete" });
+    expect(field("years")).toHaveValue("2026");
+    manager.date = undefined;
+    expect(field("years")).toHaveValue("");
+  });
+
+  it("keeps a draft when a changeInput listener writes back its value", () => {
+    const manager = new TimescapeManager(initialDate);
+    const field = register(manager, ["years", "days"]);
+    manager.on("changeInput", ({ date }) => {
+      manager.date = date;
+    });
+    fireEvent.keyDown(field("years"), { key: "2" });
+    expect(field("years")).toHaveValue("0002");
+    expect(field("days")).toHaveValue("01");
+    manager.date = undefined;
+    expect(field("years")).toHaveValue("");
+  });
+
+  it("does not commit a deleted digit on blur", async () => {
+    const manager = new TimescapeManager();
+    const field = register(manager, ["years", "days"]);
+    const events: string[] = [];
+    manager.on("changeInput", ({ state }) => {
+      events.push(state);
+    });
+    field("years").focus();
+    for (const key of ["2", "Delete"])
+      fireEvent.keyDown(field("years"), { key });
+    field("years").blur();
+    await new Promise(requestAnimationFrame);
+    expect(events).toEqual(["partial", "empty"]);
+  });
+
+  it("does not report partial input when no field is filled", () => {
+    const manager = new TimescapeManager(undefined, { wheelControl: true });
+    const field = register(manager, ["hours", "am/pm"]);
+    const onInput = vi.fn();
+    manager.on("changeInput", onInput);
+    fireEvent.wheel(field("hours"), { deltaY: 1 });
+    fireEvent.wheel(field("am/pm"), { deltaY: 1 });
+    manager.ampm = "pm";
+    expect(onInput).not.toHaveBeenCalled();
+    expect(field("am/pm")).toHaveValue("");
+  });
+
+  it("keeps focus inside a shadow root between segments", async () => {
+    const shadow = document.body
+      .appendChild(document.createElement("div"))
+      .attachShadow({ mode: "open" });
+    const manager = new TimescapeManager(initialDate);
+    const root = shadow.appendChild(document.createElement("div"));
+    manager.registerRoot(root);
+    const years = root.appendChild(document.createElement("input"));
+    const days = root.appendChild(document.createElement("input"));
+    manager.registerElement(years, "years");
+    manager.registerElement(days, "days");
+    const onBlur = vi.fn();
+    manager.on("blur", onBlur);
+    years.focus();
+    days.focus();
+    await new Promise(requestAnimationFrame);
+    expect(onBlur).not.toHaveBeenCalled();
+    days.blur();
+    await waitFor(() => expect(onBlur).toHaveBeenCalledOnce());
+  });
+
+  it.each([true, false])(
+    "commits before submit (focus moved: %s)",
+    (moveFocus) => {
+      const form = document.body.appendChild(document.createElement("form"));
+      const manager = new TimescapeManager(initialDate);
+      const input = form.appendChild(document.createElement("input"));
+      manager.registerElement(input, "days");
+      let value: Date | undefined;
+      manager.on("changeInput", ({ date }) => {
+        value = date;
+      });
+      const submit = vi.fn();
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        submit(value);
+      };
+      input.focus();
+      fireEvent.keyDown(input, { key: "2" });
+      if (moveFocus) form.appendChild(document.createElement("button")).focus();
+      fireEvent.submit(form);
+      expect(submit).toHaveBeenCalledWith(new Date(2026, 0, 2));
+    },
+  );
 });

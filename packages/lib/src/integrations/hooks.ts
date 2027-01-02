@@ -31,9 +31,9 @@ export type InputPropsOptions = {
   autofocus?: boolean;
 };
 
-export type RootPropsOptions = {
+export type RootPropsOptions<T extends HTMLElement = HTMLElement> = {
   /** Focusing the root focuses the first input. */
-  ref?: Ref<HTMLElement>;
+  ref?: Ref<T>;
 };
 
 type Effect = () => undefined | (() => void);
@@ -97,7 +97,7 @@ export const createHooks = ({
   const useTimescape = (options: HookOptions = {}) => {
     const { date, defaultDate, onDateChange, onInputChange, onBlur, ...rest } =
       options;
-    const hasInputChange = onInputChange !== undefined;
+    const [revision, requestRender] = useState({});
 
     // Controlled once, controlled for good: a controlled input reporting an
     // empty date must not turn into an uncontrolled one.
@@ -130,31 +130,30 @@ export const createHooks = ({
       return undefined;
     }, [isControlled]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       const dateBinding = bindDate(manager, {
         controlled: isControlled,
         getDate: () => latest.current.date,
         setDate: setInternalDate,
         onDateChange: (nextDate) => latest.current.onDateChange?.(nextDate),
-        onInputChange: hasInputChange
-          ? (nextDate, details) =>
-              latest.current.onInputChange?.(nextDate, details)
-          : undefined,
+        requestRender: () => requestRender({}),
+        get onInputChange() {
+          return latest.current.onInputChange;
+        },
         onBlur: () => latest.current.onBlur?.(),
       });
       syncRef.current = dateBinding.sync;
-      dateBinding.sync(latest.current.date);
 
       return () => {
         syncRef.current = undefined;
         dateBinding.unsubscribe();
       };
-    }, [manager, isControlled, hasInputChange]);
+    }, [manager, isControlled]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       syncRef.current?.(currentDate);
       return undefined;
-    }, [currentDate]);
+    }, [currentDate, revision, isControlled]);
 
     useEffect(() => {
       applyOptions(manager, rest);
@@ -184,17 +183,19 @@ export const createHooks = ({
         const autoFocus = opts.autoFocus ?? opts.autofocus;
         return {
           ...inputProps,
-          inputMode: type === "am/pm" ? undefined : ("numeric" as const),
-          autoFocus,
+          ...(type === "am/pm" ? {} : { inputMode: "numeric" as const }),
+          ...(autoFocus === undefined ? {} : { autoFocus }),
           // Preact sets the autofocus attribute without focusing on mount.
           ref: composeRef(opts.ref, (element: HTMLInputElement) =>
             manager.registerElement(element, type, autoFocus),
           ),
         };
       },
-      getRootProps: (opts: RootPropsOptions = {}) => ({
+      getRootProps: <T extends HTMLElement = HTMLElement>(
+        opts: RootPropsOptions<T> = {},
+      ) => ({
         ...rootProps,
-        ref: composeRef(opts.ref, (element: HTMLElement) =>
+        ref: composeRef(opts.ref, (element: T) =>
           manager.registerRoot(element),
         ),
       }),
@@ -219,9 +220,11 @@ export const createHooks = ({
     });
 
     return {
-      getRootProps: (opts: RootPropsOptions = {}) => ({
+      getRootProps: <T extends HTMLElement = HTMLElement>(
+        opts: RootPropsOptions<T> = {},
+      ) => ({
         ...rootProps,
-        ref: composeRef(opts.ref, (element: HTMLElement) => {
+        ref: composeRef(opts.ref, (element: T) => {
           from._manager.registerRoot(element);
           to._manager.registerRoot(element);
         }),

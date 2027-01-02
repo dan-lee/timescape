@@ -32,6 +32,8 @@ export type DateCallbacks = {
 
 type DateBindingOptions = DateCallbacks & {
   controlled: boolean;
+  /** Hook parents answer on the next render. Stores and signals answer inline. */
+  requestRender?: () => void;
   getDate: () => Date | undefined;
   setDate: (date: Date | undefined) => void;
 };
@@ -41,15 +43,12 @@ export const bindDate = (
   options: DateBindingOptions,
 ) => {
   let syncing = false;
-  // A replacement date cancels the expected echo of a reported clear.
-  let echoFrom: number | undefined;
+  let awaitingEmpty = false;
 
   const sync = (date: Date | undefined) => {
-    if (date === undefined && echoFrom !== undefined) {
-      echoFrom = undefined;
-      return;
-    }
-    if (date?.getTime() !== echoFrom) echoFrom = undefined;
+    const echo = awaitingEmpty && date === undefined;
+    awaitingEmpty = false;
+    if (echo) return;
 
     syncing = true;
     try {
@@ -59,35 +58,46 @@ export const bindDate = (
     }
   };
 
-  const { onDateChange, onInputChange, onBlur } = options;
+  const report = (
+    date: Date | undefined,
+    notify: () => void,
+    drivesValue: boolean,
+  ) => {
+    if (syncing) return;
+    // Either callback may update a store before the other callback runs.
+    if (date) awaitingEmpty = false;
+    else if (options.requestRender || options.getDate() !== undefined)
+      awaitingEmpty = true;
 
-  const follow = (date: Date | undefined, notify: () => void) => {
-    // Capture the parent's value before the callback can change it.
-    if (date) echoFrom = undefined;
-    else echoFrom ??= options.getDate()?.getTime();
-
-    if (!options.controlled) options.setDate(date);
+    if (drivesValue && !options.controlled) options.setDate(date);
     notify();
     if (!options.controlled) return;
 
-    // Writing back an unchanged empty value would clear the draft.
-    const parentDate = options.getDate();
-    if (parentDate?.getTime() !== date?.getTime()) sync(parentDate);
+    if (options.requestRender) {
+      // Let the parent accept or reject the edit before restoring its value.
+      if (drivesValue) options.requestRender();
+      return;
+    }
+
+    const parent = options.getDate();
+    // A parent that kept its date can still explicitly clear it later.
+    if (parent) awaitingEmpty = false;
+    if (drivesValue && parent?.getTime() !== date?.getTime()) sync(parent);
   };
 
   const unsubscribers = [
     manager.on("changeDate", (date) => {
-      if (syncing) return;
-      const notify = () => onDateChange?.(date ?? null);
-      // Keep legacy notifications when changeInput drives the binding.
-      onInputChange ? notify() : follow(date, notify);
+      report(
+        date,
+        () => options.onDateChange?.(date ?? null),
+        !options.onInputChange,
+      );
     }),
-    onInputChange &&
-      manager.on("changeInput", ({ date, state }) => {
-        if (!syncing)
-          follow(date, () => onInputChange(date ?? null, { state }));
-      }),
-    manager.on("blur", () => onBlur?.()),
+    manager.on("changeInput", ({ date, state }) => {
+      const notify = options.onInputChange;
+      if (notify) report(date, () => notify(date ?? null, { state }), true);
+    }),
+    manager.on("blur", () => options.onBlur?.()),
   ];
 
   return {

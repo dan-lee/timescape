@@ -511,3 +511,103 @@ describe("react integration", () => {
     warn.mockRestore();
   });
 });
+
+describe("form editing regressions", () => {
+  it("focuses the first input after a re-render", async () => {
+    await render(createElement(Fields));
+    await render(createElement(Fields));
+    container.appendChild(document.createElement("button")).focus();
+    field("root").focus();
+    expect(field("years")).toHaveFocus();
+  });
+
+  it("tracks the first blur after React autofocus", async () => {
+    const onBlur = vi.fn();
+    const Auto = () => {
+      const { getInputProps } = useTimescape({ onBlur });
+      return createElement("input", {
+        ...getInputProps("days", { autoFocus: true }),
+        "data-testid": "days",
+      });
+    };
+    await render(createElement(Auto));
+    expect(field("days")).toHaveFocus();
+    expect(field("days")).toHaveAttribute("aria-selected", "true");
+    field("days").blur();
+    await waitFor(() => expect(onBlur).toHaveBeenCalledOnce());
+  });
+
+  it("does not overwrite optional native props and accepts a div ref", async () => {
+    const ref: RefCallback<HTMLDivElement> = vi.fn();
+    const Native = () => {
+      const { getInputProps, getRootProps } = useTimescape();
+      return createElement(
+        "div",
+        getRootProps({ ref }),
+        createElement("input", {
+          autoFocus: true,
+          inputMode: "text",
+          ...getInputProps("am/pm"),
+          "data-testid": "period",
+        }),
+      );
+    };
+    await render(createElement(Native));
+    expect(field("period")).toHaveFocus();
+    expect(field("period")).toHaveAttribute("inputmode", "text");
+  });
+
+  it("honors an explicit parent clear after an ignored partial edit", async () => {
+    const onInputChange = vi.fn();
+    await render(createElement(Fields, { date: initialDate, onInputChange }));
+    field("years").focus();
+    await act(async () => user.keyboard("2"));
+    expect(field("years")).toHaveValue("0002");
+    await render(createElement(Fields, { date: null, onInputChange }));
+    expect(field("years")).toHaveValue("");
+    expect(field("days")).toHaveValue("");
+    expect(onInputChange).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a draft when the callback is removed", async () => {
+    const Parent = ({ listen }: { listen: boolean }) => {
+      const [date, setDate] = useState<Date | null>(initialDate);
+      return createElement(Fields, {
+        date,
+        onInputChange: listen ? setDate : undefined,
+      });
+    };
+    await render(createElement(Parent, { listen: true }));
+    field("years").focus();
+    await act(async () => user.keyboard("2"));
+    await render(createElement(Parent, { listen: false }));
+    expect(field("years")).toHaveValue("0002");
+    expect(field("months")).toHaveValue("03");
+  });
+
+  it("retains the committed value through the blur callback before a parent render", async () => {
+    const seen: string[] = [];
+    const Parent = () => {
+      const [date, setDate] = useState<Date | null>(initialDate);
+      const { getInputProps } = useTimescape({
+        date,
+        onInputChange: setDate,
+        onBlur: () => {
+          seen.push(field("days").value);
+        },
+      });
+      return createElement("input", {
+        ...getInputProps("days"),
+        "data-testid": "days",
+      });
+    };
+    await render(createElement(Parent));
+    field("days").focus();
+    await act(async () => user.keyboard("2"));
+    await act(async () => {
+      field("days").blur();
+      await new Promise(requestAnimationFrame);
+    });
+    expect(seen).toEqual(["02"]);
+  });
+});

@@ -79,9 +79,9 @@ declare type Ref<T> = ((element: T | null) => unknown) | {
     current: T | null;
 } | null;
 
-export declare type RootPropsOptions = {
+export declare type RootPropsOptions<T extends HTMLElement = HTMLElement> = {
     /** Focusing the root focuses the first input. */
-    ref?: Ref<HTMLElement>;
+    ref?: Ref<T>;
 };
 
 declare const STOP_EVENT_PROPAGATION: unique symbol;
@@ -125,14 +125,14 @@ export declare const useTimescape: (options?: HookOptions) => {
         autoCapitalize: "off";
         tabIndex: 0;
         "data-timescape-input": "";
-        inputMode: "numeric" | undefined;
-        autoFocus: boolean | undefined;
+        inputMode?: "numeric" | undefined;
+        autoFocus?: boolean | undefined;
         ref: (element: HTMLInputElement | null) => void;
     };
-    readonly getRootProps: (opts?: RootPropsOptions) => {
+    readonly getRootProps: <T extends HTMLElement = HTMLElement>(opts?: RootPropsOptions<T>) => {
         role: "group";
         tabIndex: -1;
-        ref: (element: HTMLElement | null) => void;
+        ref: (element: T | null) => void;
     };
     readonly focusField: (type?: DateType) => void;
     readonly ampm: {
@@ -147,13 +147,13 @@ export declare const useTimescape: (options?: HookOptions) => {
 };
 
 export declare const useTimescapeRange: (options?: HookRangeOptions) => {
-    readonly getRootProps: (opts?: RootPropsOptions) => {
+    readonly getRootProps: <T extends HTMLElement = HTMLElement>(opts?: RootPropsOptions<T>) => {
         role: "group";
         tabIndex: -1;
-        ref: (element: HTMLElement | null) => void;
+        ref: (element: T | null) => void;
     };
     readonly from: {
-        readonly getInputProps: (type: DateType, opts?: InputPropsOptions) => {
+        getInputProps: (type: DateType, opts?: InputPropsOptions) => {
             type: "text";
             role: "spinbutton";
             autoComplete: "off";
@@ -162,12 +162,12 @@ export declare const useTimescapeRange: (options?: HookRangeOptions) => {
             autoCapitalize: "off";
             tabIndex: 0;
             "data-timescape-input": "";
-            inputMode: "numeric" | undefined;
-            autoFocus: boolean | undefined;
+            inputMode?: "numeric" | undefined;
+            autoFocus?: boolean | undefined;
             ref: (element: HTMLInputElement | null) => void;
         };
-        readonly focusField: (type?: DateType) => void;
-        readonly ampm: {
+        focusField: (type?: DateType) => void;
+        ampm: {
             readonly value: "am" | "pm" | undefined;
             set: (value: "am" | "pm") => void;
             toggle: () => void;
@@ -178,7 +178,7 @@ export declare const useTimescapeRange: (options?: HookRangeOptions) => {
         };
     };
     readonly to: {
-        readonly getInputProps: (type: DateType, opts?: InputPropsOptions) => {
+        getInputProps: (type: DateType, opts?: InputPropsOptions) => {
             type: "text";
             role: "spinbutton";
             autoComplete: "off";
@@ -187,12 +187,12 @@ export declare const useTimescapeRange: (options?: HookRangeOptions) => {
             autoCapitalize: "off";
             tabIndex: 0;
             "data-timescape-input": "";
-            inputMode: "numeric" | undefined;
-            autoFocus: boolean | undefined;
+            inputMode?: "numeric" | undefined;
+            autoFocus?: boolean | undefined;
             ref: (element: HTMLInputElement | null) => void;
         };
-        readonly focusField: (type?: DateType) => void;
-        readonly ampm: {
+        focusField: (type?: DateType) => void;
+        ampm: {
             readonly value: "am" | "pm" | undefined;
             set: (value: "am" | "pm") => void;
             toggle: () => void;
