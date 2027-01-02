@@ -552,6 +552,65 @@ describe("timescape", () => {
     });
   });
 
+  it("should finish a half typed value before using the wheel", async () => {
+    document.body.appendChild(container);
+    manager.wheelControl = true;
+    manager.date = new Date(2021, 5, 15, 13, 5);
+
+    const { minutes, years } = getFields();
+
+    minutes.focus();
+    await user.keyboard("2");
+    fireEvent.wheel(minutes, { deltaY: 1 });
+    expect(minutes).toHaveValue("03");
+    expect(manager.date).toEqual(new Date(2021, 5, 15, 13, 3));
+
+    years.focus();
+    await new Promise(requestAnimationFrame);
+    expect(manager.date).toEqual(new Date(2021, 5, 15, 13, 3));
+  });
+
+  it("should not step past the year 9999", async () => {
+    document.body.appendChild(container);
+    manager.wheelControl = true;
+    manager.date = new Date(9998, 5, 15);
+
+    const { years } = getFields();
+
+    years.step = "5";
+    years.focus();
+    await user.keyboard("{ArrowUp}");
+    expect(years).toHaveValue("9999");
+
+    await user.keyboard("{ArrowUp}");
+    fireEvent.wheel(years, { deltaY: 1 });
+    expect(years).toHaveValue("9999");
+
+    await user.keyboard("{ArrowDown}");
+    expect(years).toHaveValue("9994");
+  });
+
+  it("should keep the announced limits up to date", async () => {
+    document.body.appendChild(container);
+    manager.date = new Date(2024, 0, 10, 9);
+
+    const { days, months, hours } = getFields();
+    expect(days).toHaveAttribute("aria-valuemax", "31");
+
+    months.focus();
+    await user.keyboard("{ArrowUp}");
+    expect(days).toHaveValue("10");
+    expect(days).toHaveAttribute("aria-valuemax", "29");
+
+    expect(hours).toHaveAttribute("aria-valuemin", "0");
+    expect(hours).toHaveAttribute("aria-valuemax", "23");
+
+    manager.hour12 = true;
+    expect(hours).toHaveValue("09");
+    expect(hours).toHaveAttribute("aria-valuemin", "1");
+    expect(hours).toHaveAttribute("aria-valuemax", "12");
+  });
+
   it("should treat the Unix epoch as a date", async () => {
     document.body.appendChild(container);
     const epoch = new Date(0);

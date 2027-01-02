@@ -12,3 +12,6 @@ Fix date and time edge cases:
 - Leaving the day or month after typing only `0` sets the first day or month instead of moving to the previous month or year
 - Leaving the hour after typing only `0` or `1` keeps PM in 12-hour mode
 - Using the wheel on the AM/PM field with `wrapAround` no longer changes the year
+- Using the wheel on a half typed value finishes that value first instead of discarding the wheel step later
+- Arrow keys and wheel stop at the year 9999
+- `aria-valuemin`/`aria-valuemax` follow the current month's length and `hour12`

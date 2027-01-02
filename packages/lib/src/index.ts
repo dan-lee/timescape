@@ -49,6 +49,9 @@ type RegistryEntry = {
 };
 type Registry = Map<DateType, RegistryEntry>;
 
+// Years are typed with four digits
+const MAX_YEAR = 9999;
+
 export const $NOW = "$NOW" as const;
 export type $NOW = typeof $NOW;
 
@@ -459,6 +462,16 @@ export class TimescapeManager implements Options {
         : "";
   }
 
+  #stepDate(step: number, type: DateType, wrap?: boolean) {
+    const date = this.#currentDate;
+
+    if (type === "years") {
+      step = Math.min(step, Math.max(0, MAX_YEAR - date.getFullYear()));
+    }
+
+    return wrap ? this.#wrapDateAround(step, type) : add(date, type, step);
+  }
+
   #wrapDateAround(step: number, type: DateType) {
     const ranges = {
       seconds: 60,
@@ -548,9 +561,7 @@ export class TimescapeManager implements Options {
         }
 
         this.#setUserDate(
-          this.wrapAround || !this.isCompleted()
-            ? this.#wrapDateAround(step, type)
-            : add(date, type, step),
+          this.#stepDate(step, type, this.wrapAround || !this.isCompleted()),
           type,
         );
         this.#syncAllElements();
@@ -802,6 +813,24 @@ export class TimescapeManager implements Options {
     this.#registry.forEach((entry) => this.#syncElement(entry.inputElement));
   }
 
+  #getLimits(type: Exclude<DateType, "am/pm">): [min: number, max: number] {
+    switch (type) {
+      case "days":
+        return [1, daysInMonth(this.#currentDate)];
+      case "months":
+        return [1, 12];
+      case "years":
+        return [1, MAX_YEAR];
+      case "hours":
+        return this.hour12 ? [1, 12] : [0, 23];
+      case "minutes":
+      case "seconds":
+        return [0, 59];
+      case "milliseconds":
+        return [0, 999];
+    }
+  }
+
   #syncElement(element: HTMLInputElement) {
     const entry = this.#findByInputElement(element);
 
@@ -811,6 +840,13 @@ export class TimescapeManager implements Options {
 
     const value = this.#getValue(type);
 
+    // The limits can change while the value doesn't, e.g. the days of a month
+    if (type !== "am/pm") {
+      const [min, max] = this.#getLimits(type);
+      element.setAttribute("aria-valuemin", String(min));
+      element.setAttribute("aria-valuemax", String(max));
+    }
+
     if (element.value === value) return;
 
     element.value = value;
@@ -819,27 +855,6 @@ export class TimescapeManager implements Options {
     if (type !== "am/pm") {
       // removes leading zeroes
       element.setAttribute("aria-valuenow", value.replace(/^0/, ""));
-      element.setAttribute(
-        "aria-valuemin",
-        ["days", "months", "years"].includes(type) ? "1" : "0",
-      );
-      element.setAttribute(
-        "aria-valuemax",
-        (type === "days"
-          ? daysInMonth(this.#currentDate)
-          : type === "months"
-            ? 12
-            : type === "years"
-              ? 9999
-              : type === "hours"
-                ? 23
-                : type === "minutes" || type === "seconds"
-                  ? 59
-                  : type === "milliseconds"
-                    ? 999
-                    : ""
-        ).toString(),
-      );
     }
 
     if (shadowElement.textContent !== value) {
@@ -859,13 +874,13 @@ export class TimescapeManager implements Options {
       listeners.push(
         addElementListener(element, "wheel", (e) => {
           e.preventDefault();
+
+          // Finish a half typed value first, like the arrow keys do
+          const registryEntry = this.#registry.get(type);
+          if (registryEntry) this.#clearIntermediateState(registryEntry);
+
           const step = Math.sign(e.deltaY);
-          this.#setUserDate(
-            this.wrapAround
-              ? this.#wrapDateAround(step, type)
-              : add(this.#currentDate, type, step),
-            type,
-          );
+          this.#setUserDate(this.#stepDate(step, type, this.wrapAround), type);
           this.#syncAllElements();
         }),
       );
