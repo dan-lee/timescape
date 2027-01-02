@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -32,6 +32,9 @@
       "correctness": {
         "useUniqueElementIds": "off",
         "noConstructorReturn": "off",
+        // createHooks is a deliberate cross-framework factory, not an
+        // inline-render component, so this rule doesn't apply here.
+        "noComponentHookFactories": "off",
         "noUnusedImports": {
           "level": "warn",
           "fix": "safe"
