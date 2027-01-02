@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 20
     container:
       # Must match the @playwright/test version in packages/demo/package.json
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --user 1001
     steps:
       - uses: actions/checkout@v7
