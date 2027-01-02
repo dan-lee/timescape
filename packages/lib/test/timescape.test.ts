@@ -209,6 +209,29 @@ describe("timescape", () => {
       expect(years).toHaveAttribute("placeholder", "YYYY");
     });
 
+    it("adds a fallback label without replacing consumer labels", () => {
+      document.body.innerHTML = "";
+      manager = new TimescapeManager();
+      container.innerHTML = `
+        <div data-testid="root">
+          <input data-testid="days" />
+          <input data-testid="months" aria-label="months" />
+          <input data-testid="years" aria-labelledby="year-label" />
+        </div>
+      `;
+      document.body.appendChild(container);
+
+      const { root, days, months, years } = getFields();
+      manager.registerRoot(root);
+      (["days", "months", "years"] satisfies DateType[]).forEach((type) =>
+        manager.registerElement(getByTestId(root, type), type),
+      );
+
+      expect(days).toHaveAttribute("aria-label", "days");
+      expect(months).toHaveAttribute("aria-label", "months");
+      expect(years).not.toHaveAttribute("aria-label");
+    });
+
     it("should cleanup correctly", () => {
       document.body.appendChild(container);
 
@@ -631,6 +654,32 @@ describe("timescape", () => {
       await waitFor(() => expect(input).toHaveValue(expected));
     },
   );
+
+  it("reports completion before blur when a typed zero resolves to the same day", async () => {
+    document.body.appendChild(container);
+    manager.date = new Date(0);
+    const { days } = getFields();
+    const events: string[] = [];
+    manager.on("changeInput", ({ state }) => {
+      events.push(state);
+    });
+    manager.on("changeDate", () => {
+      events.push("date");
+    });
+    manager.on("blur", () => {
+      events.push("blur");
+    });
+
+    days.focus();
+    await user.keyboard("0");
+    days.blur();
+
+    await waitFor(() =>
+      expect(events).toEqual(["partial", "complete", "blur"]),
+    );
+    expect(days).toHaveValue("01");
+    expect(manager.date).toEqual(new Date(0));
+  });
 
   it("should fill an empty field with the first arrow key when using snapToStep", async () => {
     const manager = new TimescapeManager(undefined, { snapToStep: true });
@@ -1447,6 +1496,55 @@ describe("timescape", () => {
       await user.keyboard("{Delete}");
 
       expect(manager.date).toStrictEqual(now);
+    });
+
+    describe("with partial input disabled and no initial date", () => {
+      const values = () => {
+        const { years, months, days } = getFields();
+        return [years.value, months.value, days.value];
+      };
+
+      beforeEach(() => {
+        manager = new TimescapeManager(undefined, { disallowPartial: true });
+        container = register(manager, ["years", "months", "days"]);
+        document.body.appendChild(container);
+      });
+
+      it("fills every field when stepping one", async () => {
+        getFields().days.focus();
+        await user.keyboard("{ArrowUp}");
+
+        const date = manager.date;
+        if (!date) throw new Error("Expected a date");
+        expect(values()).toStrictEqual([
+          String(date.getFullYear()),
+          String(date.getMonth() + 1).padStart(2, "0"),
+          String(date.getDate()).padStart(2, "0"),
+        ]);
+      });
+
+      it("fills every field when typing one", async () => {
+        getFields().years.focus();
+        await user.keyboard("2024");
+
+        expect(manager.date?.getFullYear()).toBe(2024);
+        expect(values().every(Boolean)).toBe(true);
+      });
+
+      it("fills every field when an edit is committed on blur", async () => {
+        const changes: string[] = [];
+        manager.on("changeInput", ({ state }) => {
+          changes.push(state);
+        });
+
+        getFields().days.focus();
+        await user.keyboard("2");
+        getFields().days.blur();
+
+        await waitFor(() => expect(manager.date?.getDate()).toBe(2));
+        expect(values().every(Boolean)).toBe(true);
+        expect(changes.at(-1)).toBe("complete");
+      });
     });
   });
 

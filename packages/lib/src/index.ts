@@ -51,6 +51,17 @@ type Registry = Map<DateType, RegistryEntry>;
 // Years are typed with four digits
 const MAX_YEAR = 9999;
 
+const placeholders: Record<DateType, string> = {
+  days: "dd",
+  months: "mm",
+  years: "yyyy",
+  hours: "--",
+  minutes: "--",
+  seconds: "--",
+  milliseconds: "----",
+  "am/pm": "am",
+};
+
 export const $NOW = "$NOW" as const;
 export type $NOW = typeof $NOW;
 
@@ -73,9 +84,15 @@ export type RangeOptions = {
   to?: Options & { date?: Date };
 };
 
+export type InputState = "empty" | "partial" | "complete";
+
+export type InputChangeDetails = { state: InputState };
+
 type Events = {
   changeDate: Date | undefined;
+  changeInput: InputChangeDetails & { date: Date | undefined };
   focusWrap: "start" | "end";
+  blur: undefined;
 };
 
 export class TimescapeManager implements Options {
@@ -104,7 +121,12 @@ export class TimescapeManager implements Options {
   #pubsub: ReturnType<typeof createPubSub<Events>>;
   #rootElement?: HTMLElement;
   #rootListener?: () => void;
+  // The last changeInput event, so an unchanged one isn't sent again.
+  #lastInputChange?: { state: InputState; timestamp?: number };
   #cursorPosition = 0;
+  #focusInside = false;
+  #reportingEmpty = false;
+  #submitListener?: () => void;
   #resizeObserver =
     typeof window !== "undefined"
       ? new ResizeObserver((entries) => {
@@ -144,6 +166,7 @@ export class TimescapeManager implements Options {
                 entry.shadowElement.remove();
                 entry.listeners.forEach((listener) => listener());
                 this.#registry.delete(entry.type);
+                this.#emitInputChange();
               });
             });
           }
@@ -177,6 +200,8 @@ export class TimescapeManager implements Options {
       this.wheelControl = options.wheelControl;
       this.disallowPartial = options.disallowPartial;
     }
+
+    this.#emitInputChange();
 
     return new Proxy(this, {
       get: (target: this, property: keyof this & string) => {
@@ -230,7 +255,6 @@ export class TimescapeManager implements Options {
 
   public resync() {
     if (this.#rootElement) {
-      this.#rootListener?.();
       this.registerRoot(this.#rootElement);
     }
 
@@ -245,6 +269,7 @@ export class TimescapeManager implements Options {
   }
 
   public registerRoot(element: HTMLElement) {
+    this.#rootListener?.();
     element.tabIndex = -1;
     element.setAttribute("role", "group");
     this.#rootElement = element;
@@ -258,10 +283,13 @@ export class TimescapeManager implements Options {
     this.#rootListener = addElementListener(element, "focus", (e) => {
       if (hasOtherRoot) return;
 
-      const activeField = element.querySelector("input[aria-selected]");
-
-      if (activeField) {
-        if (e.relatedTarget instanceof HTMLElement) e.relatedTarget.focus();
+      const previous = e.relatedTarget;
+      if (
+        previous instanceof HTMLInputElement &&
+        element.contains(previous) &&
+        previous.hasAttribute("data-timescape-input")
+      ) {
+        previous.focus();
       } else {
         this.focusField(0);
       }
@@ -291,32 +319,21 @@ export class TimescapeManager implements Options {
     element.autocapitalize = "off";
     element.setAttribute("role", "spinbutton");
     element.dataset.timescapeInput = "";
-
-    switch (type) {
-      case "days":
-        element.placeholder ||= "dd";
-        break;
-      case "months":
-        element.placeholder ||= "mm";
-        break;
-      case "years":
-        element.placeholder ||= "yyyy";
-        break;
-      case "hours":
-      case "minutes":
-      case "seconds":
-        element.placeholder ||= "--";
-        break;
-      case "milliseconds":
-        element.placeholder ||= "----";
-        break;
-      case "am/pm":
-        element.placeholder ||= "am";
-        break;
+    element.placeholder ||= placeholders[type];
+    if (
+      !element.hasAttribute("aria-label") &&
+      !element.hasAttribute("aria-labelledby")
+    ) {
+      element.setAttribute("aria-label", type);
     }
 
-    if (autofocus) {
-      requestAnimationFrame(() => element.focus());
+    // React can focus an input before calling its ref. Preact needs a fallback.
+    if (element.matches(":focus")) {
+      this.#handleFocus(element);
+    } else if (autofocus && !domExists) {
+      requestAnimationFrame(() => {
+        if (element.isConnected && !this.#focusInside) element.focus();
+      });
     }
 
     if (type !== "am/pm") {
@@ -368,6 +385,7 @@ export class TimescapeManager implements Options {
     } satisfies RegistryEntry);
 
     this.#syncElement(element);
+    this.#emitInputChange();
 
     return element;
   }
@@ -384,6 +402,7 @@ export class TimescapeManager implements Options {
 
   public remove() {
     this.#rootListener?.();
+    this.#submitListener?.();
     this.#registry.forEach(({ shadowElement, listeners }) => {
       listeners.forEach((remove) => remove());
       shadowElement.remove();
@@ -393,11 +412,48 @@ export class TimescapeManager implements Options {
     this.#mutationObserver?.disconnect();
   }
 
-  public focusField(which = 0) {
-    const entries = [...this.#registry.values()];
-    const type = entries.at(which)?.type;
+  public focusField(which: number | DateType = 0) {
+    const entry =
+      typeof which === "number"
+        ? [...this.#registry.values()].at(which)
+        : this.#registry.get(which);
 
-    type && this.#registry.get(type)?.inputElement.focus();
+    entry?.inputElement.focus();
+  }
+
+  #getInputState(): InputState {
+    const entries = [...this.#registry.values()];
+    if (entries.some((entry) => entry.intermediateValue)) return "partial";
+    if (this.date) return "complete";
+    // A period or wheel adjustment can change the underlying date without
+    // filling a single visible input.
+    return !this.disallowPartial && entries.some((entry) => !entry.isUnset)
+      ? "partial"
+      : "empty";
+  }
+
+  #emitInputChange() {
+    const state = this.#getInputState();
+    const timestamp = state === "complete" ? this.#timestamp : undefined;
+
+    const last = this.#lastInputChange;
+    if (last?.state === state && last.timestamp === timestamp) return;
+
+    this.#lastInputChange = { state, timestamp };
+    const date = timestamp === undefined ? undefined : new Date(timestamp);
+    this.#report(date, () => this.#pubsub.emit("changeInput", { date, state }));
+  }
+
+  // Writing an incomplete value back during its own callback is an echo.
+  // An explicit clear after the callback must still reset the whole draft.
+  #report(date: Date | undefined, notify: () => void) {
+    const previous = this.#reportingEmpty;
+    this.#reportingEmpty = date === undefined;
+    try {
+      notify();
+    } finally {
+      this.#reportingEmpty = previous;
+    }
   }
 
   public on<E extends keyof Events>(event: E, callback: Callback<Events[E]>) {
@@ -594,6 +650,8 @@ export class TimescapeManager implements Options {
       case key === "Backspace" && type === "am/pm":
         if (this.disallowPartial) return;
 
+        registryEntry.intermediateValue = "";
+        this.#cursorPosition = 0;
         registryEntry.isUnset = true;
         if (isTimestamp(this.#timestamp)) {
           this.#prevTimestamp = this.#timestamp;
@@ -612,6 +670,7 @@ export class TimescapeManager implements Options {
           .replace(/^0+/, "");
 
         if (!registryEntry.intermediateValue) {
+          this.#cursorPosition = 0;
           registryEntry.isUnset = true;
           if (isTimestamp(this.#timestamp)) {
             this.#prevTimestamp = this.#timestamp;
@@ -775,6 +834,8 @@ export class TimescapeManager implements Options {
       e.preventDefault();
       e.stopPropagation();
     }
+
+    this.#emitInputChange();
   }
 
   #handleClick(e: MouseEvent) {
@@ -782,22 +843,50 @@ export class TimescapeManager implements Options {
     target.focus();
   }
 
-  #handleFocus(e: FocusEvent) {
-    const target = e.target as HTMLInputElement;
+  #handleFocus(target: HTMLInputElement) {
     target.setAttribute("aria-selected", "true");
     this.#cursorPosition = 0;
+    this.#focusInside = true;
+
+    // Submitting from the keyboard or requestSubmit() may leave focus in place.
+    // Looked up on focus, as inputs can be registered before they are in a form.
+    this.#submitListener?.();
+    this.#submitListener = target.form
+      ? addElementListener(
+          target.form,
+          "submit",
+          () =>
+            this.#registry.forEach((entry) =>
+              this.#clearIntermediateState(entry),
+            ),
+          true,
+        )
+      : undefined;
   }
 
   #handleBlur(e: FocusEvent) {
-    requestAnimationFrame(() => {
-      if (e.target !== document.activeElement) {
-        const registryEntry = this.#findByInputElement(e.target);
-        if (registryEntry) this.#clearIntermediateState(registryEntry);
+    const target = e.target as HTMLInputElement;
+    target.removeAttribute("aria-selected");
+    if (e.relatedTarget === this.#rootElement) return;
 
-        const target = e.target as HTMLInputElement;
-        target.removeAttribute("aria-selected");
-      }
-    });
+    if (this.#findByInputElement(e.relatedTarget)) {
+      // Allow synchronous focus moves within the group to settle.
+      queueMicrotask(() => {
+        const entry = this.#findByInputElement(target);
+        if (entry && !target.matches(":focus"))
+          this.#clearIntermediateState(entry);
+      });
+      return;
+    }
+
+    // A click can submit before the next animation frame.
+    if (this.#focusInside) {
+      this.#focusInside = false;
+      this.#submitListener?.();
+      this.#submitListener = undefined;
+      this.#registry.forEach((entry) => this.#clearIntermediateState(entry));
+      this.#pubsub.emit("blur", undefined);
+    }
   }
 
   // Because the order of insertion is important for which field is selected when tabbing,
@@ -854,7 +943,6 @@ export class TimescapeManager implements Options {
     if (element.value === value) return;
 
     element.value = value;
-    element.setAttribute("aria-label", type);
 
     if (type !== "am/pm") {
       // removes leading zeroes
@@ -870,11 +958,11 @@ export class TimescapeManager implements Options {
     const listeners = [
       addElementListener(element, "keydown", (e) => this.#handleKeyDown(e)),
       addElementListener(element, "click", (e) => this.#handleClick(e)),
-      addElementListener(element, "focus", (e) => this.#handleFocus(e)),
+      addElementListener(element, "focus", () => this.#handleFocus(element)),
       addElementListener(element, "focusout", (e) => this.#handleBlur(e)),
     ];
 
-    if (this.wheelControl) {
+    if (this.wheelControl && type !== "am/pm") {
       listeners.push(
         addElementListener(element, "wheel", (e) => {
           e.preventDefault();
@@ -926,8 +1014,9 @@ export class TimescapeManager implements Options {
     const nextTimestamp = date ? this.#clampDate(date).getTime() : undefined;
 
     if (nextTimestamp === undefined) {
-      // The echo of a segment the user just cleared.
-      if (this.#timestamp === undefined) return;
+      if (this.#reportingEmpty) return;
+      if (this.#timestamp === undefined && this.#getInputState() === "empty")
+        return;
 
       this.#prevTimestamp = undefined;
       this.#resetSegments({ unset: true });
@@ -957,6 +1046,7 @@ export class TimescapeManager implements Options {
   }
 
   #resetSegments({ unset }: { unset: boolean }) {
+    this.#cursorPosition = 0;
     this.#registry.forEach((entry) => {
       entry.intermediateValue = "";
       entry.pickedDay = undefined;
@@ -1004,42 +1094,30 @@ export class TimescapeManager implements Options {
     this.#setDate(date);
   }
 
-  /**
-   * Sets a validated date and emits a changeDate event.
-   * It also caps the date to the minDate and maxDate if they are set.
-   * Only emits the changeDate event if the date is complete (in partial mode).
-   */
   #setDate(date: Date | undefined) {
     if (!date) {
-      // Only emit if actually changing from a value to undefined
       if (this.#timestamp !== undefined) {
         this.#timestamp = undefined;
         this.#emittedTimestamp = undefined;
-        this.#pubsub.emit("changeDate", undefined);
+        this.#report(undefined, () =>
+          this.#pubsub.emit("changeDate", undefined),
+        );
       }
-      return;
+    } else {
+      const validatedDate = this.#clampDate(date);
+      const newTimestamp = validatedDate.getTime();
+      this.#timestamp = newTimestamp;
+      this.#prevTimestamp = undefined;
+
+      // A partial edit may already hold this timestamp without emitting it.
+      if (this.isCompleted() && this.#emittedTimestamp !== newTimestamp) {
+        this.#emittedTimestamp = newTimestamp;
+        this.#pubsub.emit("changeDate", validatedDate);
+      }
     }
 
-    const validatedDate = this.#clampDate(date);
-    const newTimestamp = validatedDate.getTime();
-
-    const isCompleted = this.isCompleted();
-
-    // Prevents infinite loops. The same date still has to be emitted if it was
-    // incomplete before.
-    if (
-      this.#timestamp === newTimestamp &&
-      (!isCompleted || this.#emittedTimestamp === newTimestamp)
-    ) {
-      return;
-    }
-
-    this.#timestamp = newTimestamp;
-    this.#prevTimestamp = undefined;
-
-    if (!isCompleted) return;
-    this.#emittedTimestamp = newTimestamp;
-    this.#pubsub.emit("changeDate", validatedDate);
+    // Finishing an edit can change the input state even if the date stayed put.
+    this.#emitInputChange();
   }
 
   /**

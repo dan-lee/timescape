@@ -1,4 +1,4 @@
-import type { Options, TimescapeManager } from "../index";
+import type { InputChangeDetails, Options, TimescapeManager } from "../index";
 
 /**
  * `null` is an empty date, `undefined` is no date at all -- passing `date` as
@@ -23,11 +23,19 @@ export const applyOptions = (
   manager.disallowPartial = options.disallowPartial;
 };
 
-type DateBindingOptions = {
+export type DateCallbacks = {
+  onDateChange?: (date: Date | null) => void;
+  onInputChange?: (date: Date | null, details: InputChangeDetails) => void;
+  /** Called once focus leaves all of the date's inputs. */
+  onBlur?: () => void;
+};
+
+type DateBindingOptions = DateCallbacks & {
   controlled: boolean;
+  /** Hook parents answer on the next render. Stores and signals answer inline. */
+  requestRender?: () => void;
   getDate: () => Date | undefined;
   setDate: (date: Date | undefined) => void;
-  onDateChange?: (date: Date | null) => void;
 };
 
 export const bindDate = (
@@ -35,8 +43,13 @@ export const bindDate = (
   options: DateBindingOptions,
 ) => {
   let syncing = false;
+  let awaitingEmpty = false;
 
   const sync = (date: Date | undefined) => {
+    const echo = awaitingEmpty && date === undefined;
+    awaitingEmpty = false;
+    if (echo) return;
+
     syncing = true;
     try {
       manager.date = date;
@@ -45,18 +58,54 @@ export const bindDate = (
     }
   };
 
-  const unsubscribe = manager.on("changeDate", (date) => {
+  const report = (
+    date: Date | undefined,
+    notify: () => void,
+    drivesValue: boolean,
+  ) => {
     if (syncing) return;
+    // Either callback may update a store before the other callback runs.
+    if (date) awaitingEmpty = false;
+    else if (options.requestRender || options.getDate() !== undefined)
+      awaitingEmpty = true;
 
-    if (!options.controlled) options.setDate(date);
-    options.onDateChange?.(date ?? null);
-    // Reverts an edit the parent did not accept. The manager ignores the write
-    // when it would overwrite an edit in progress, so a cleared segment
-    // survives until the parent answers.
-    if (options.controlled) sync(options.getDate());
-  });
+    if (drivesValue && !options.controlled) options.setDate(date);
+    notify();
+    if (!options.controlled) return;
 
-  return { sync, unsubscribe };
+    if (options.requestRender) {
+      // Let the parent accept or reject the edit before restoring its value.
+      // A clear always needs the render: changeInput stays quiet if the edit was
+      // already partial, and a later explicit clear would pass for the echo.
+      if (drivesValue || !date) options.requestRender();
+      return;
+    }
+
+    const parent = options.getDate();
+    // A parent that kept its date can still explicitly clear it later.
+    if (parent) awaitingEmpty = false;
+    if (drivesValue && parent?.getTime() !== date?.getTime()) sync(parent);
+  };
+
+  const unsubscribers = [
+    manager.on("changeDate", (date) => {
+      report(
+        date,
+        () => options.onDateChange?.(date ?? null),
+        !options.onInputChange,
+      );
+    }),
+    manager.on("changeInput", ({ date, state }) => {
+      const notify = options.onInputChange;
+      if (notify) report(date, () => notify(date ?? null, { state }), true);
+    }),
+    manager.on("blur", () => options.onBlur?.()),
+  ];
+
+  return {
+    sync,
+    unsubscribe: () => unsubscribers.forEach((unsubscribe) => unsubscribe?.()),
+  };
 };
 
 export const warnControlledSwitch = () => {
