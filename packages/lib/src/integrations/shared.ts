@@ -75,7 +75,9 @@ export const bindDate = (
 
     if (options.requestRender) {
       // Let the parent accept or reject the edit before restoring its value.
-      if (drivesValue) options.requestRender();
+      // A clear always needs the render: changeInput stays quiet if the edit was
+      // already partial, and a later explicit clear would pass for the echo.
+      if (drivesValue || !date) options.requestRender();
       return;
     }
 

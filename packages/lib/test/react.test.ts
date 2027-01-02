@@ -569,6 +569,19 @@ describe("form editing regressions", () => {
     expect(onInputChange).toHaveBeenCalledOnce();
   });
 
+  it("honors an explicit parent clear after an ignored digit and delete", async () => {
+    const onInputChange = vi.fn();
+    await render(createElement(Fields, { date: initialDate, onInputChange }));
+    field("days").focus();
+    await act(async () => user.keyboard("2"));
+    await act(async () => user.keyboard("{Delete}"));
+    expect(field("years")).toHaveValue("2024");
+    expect(field("days")).toHaveValue("");
+    await render(createElement(Fields, { date: null, onInputChange }));
+    expect(field("years")).toHaveValue("");
+    expect(field("months")).toHaveValue("");
+  });
+
   it("keeps a draft when the callback is removed", async () => {
     const Parent = ({ listen }: { listen: boolean }) => {
       const [date, setDate] = useState<Date | null>(initialDate);

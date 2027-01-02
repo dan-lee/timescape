@@ -638,6 +638,23 @@ describe("form editing regressions", () => {
     await waitFor(() => expect(onBlur).toHaveBeenCalledOnce());
   });
 
+  it("commits before submit when registered outside the form", () => {
+    const manager = new TimescapeManager(initialDate);
+    const input = document.createElement("input");
+    manager.registerElement(input, "days");
+    const form = document.body.appendChild(document.createElement("form"));
+    form.appendChild(input);
+    const submit = vi.fn();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      submit(manager.date);
+    };
+    input.focus();
+    fireEvent.keyDown(input, { key: "2" });
+    fireEvent.submit(form);
+    expect(submit).toHaveBeenCalledWith(new Date(2026, 0, 2));
+  });
+
   it.each([true, false])(
     "commits before submit (focus moved: %s)",
     (moveFocus) => {

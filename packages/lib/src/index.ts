@@ -126,6 +126,7 @@ export class TimescapeManager implements Options {
   #cursorPosition = 0;
   #focusInside = false;
   #reportingEmpty = false;
+  #submitListener?: () => void;
   #resizeObserver =
     typeof window !== "undefined"
       ? new ResizeObserver((entries) => {
@@ -401,6 +402,7 @@ export class TimescapeManager implements Options {
 
   public remove() {
     this.#rootListener?.();
+    this.#submitListener?.();
     this.#registry.forEach(({ shadowElement, listeners }) => {
       listeners.forEach((remove) => remove());
       shadowElement.remove();
@@ -845,6 +847,21 @@ export class TimescapeManager implements Options {
     target.setAttribute("aria-selected", "true");
     this.#cursorPosition = 0;
     this.#focusInside = true;
+
+    // Submitting from the keyboard or requestSubmit() may leave focus in place.
+    // Looked up on focus, as inputs can be registered before they are in a form.
+    this.#submitListener?.();
+    this.#submitListener = target.form
+      ? addElementListener(
+          target.form,
+          "submit",
+          () =>
+            this.#registry.forEach((entry) =>
+              this.#clearIntermediateState(entry),
+            ),
+          true,
+        )
+      : undefined;
   }
 
   #handleBlur(e: FocusEvent) {
@@ -865,6 +882,8 @@ export class TimescapeManager implements Options {
     // A click can submit before the next animation frame.
     if (this.#focusInside) {
       this.#focusInside = false;
+      this.#submitListener?.();
+      this.#submitListener = undefined;
       this.#registry.forEach((entry) => this.#clearIntermediateState(entry));
       this.#pubsub.emit("blur", undefined);
     }
@@ -942,21 +961,6 @@ export class TimescapeManager implements Options {
       addElementListener(element, "focus", () => this.#handleFocus(element)),
       addElementListener(element, "focusout", (e) => this.#handleBlur(e)),
     ];
-
-    // Submitting from the keyboard or requestSubmit() may leave focus in place.
-    if (element.form) {
-      listeners.push(
-        addElementListener(
-          element.form,
-          "submit",
-          () => {
-            const entry = this.#registry.get(type);
-            if (entry) this.#clearIntermediateState(entry);
-          },
-          true,
-        ),
-      );
-    }
 
     if (this.wheelControl && type !== "am/pm") {
       listeners.push(
