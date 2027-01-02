@@ -1,5 +1,33 @@
 # timescape
 
+## 0.9.2
+
+### Patch Changes
+
+- [#67](https://github.com/dan-lee/timescape/pull/67) [`bd7d98a`](https://github.com/dan-lee/timescape/commit/bd7d98a9274c6b11fbf0994ba71475afdaeaf17d) Thanks [@dan-lee](https://github.com/dan-lee)! - Fix leap day and day clamping edge cases:
+  
+  - Typing (or blurring a partial) non-leap year on Feb 29 now clamps to Feb 28 instead of rolling over to Mar 1
+  - The day the user picked is remembered across month/year changes, so a leap day or 31st can be typed before the month/year (e.g. `29.02.2024` in a day-first layout), and stepping through a shorter month restores the day once it fits again (Jan 31 → Feb 29 → Mar 31)
+  - Feb 29 is no longer rejected in year 0000
+
+- [#70](https://github.com/dan-lee/timescape/pull/70) [`08e2f66`](https://github.com/dan-lee/timescape/commit/08e2f669b1c62c21a2ade033315fd2b090e6f6f2) Thanks [@dan-lee](https://github.com/dan-lee)! - Fix date and time edge cases:
+  
+  - `wrapAround` with `hour12` no longer turns PM into AM (1 PM → 2 PM instead of 2 AM, 11 AM → 12 PM instead of 12 AM)
+  - `wrapAround` no longer changes the next larger field if the `step` is larger than the field's range
+  - Typing `24` as the hour sets midnight of the same day instead of moving on to the next day
+  - The Unix epoch (`new Date(0)`) is no longer treated as an empty date
+  - Changing the month or year no longer moves to the wrong day, month or year if the time zone skipped the last day of that month (e.g. December 1994 in `Pacific/Kiritimati`)
+  - Leaving the day or month after typing only `0` sets the first day or month instead of moving to the previous month or year
+  - Leaving the hour after typing only `0` or `1` keeps PM in 12-hour mode
+  - Using the wheel on the AM/PM field with `wrapAround` no longer changes the year
+  - Using the wheel on a half typed value finishes that value first instead of discarding the wheel step later
+  - Arrow keys and wheel stop at the year 9999
+  - `aria-valuemin`/`aria-valuemax` follow the current month's length and `hour12`
+  - Leaving a half typed field shows the value that was set, e.g. `01` instead of `00`
+  - The first arrow key on an empty field works with `snapToStep`
+  - Milliseconds are no longer lost when typed while other fields are empty
+  - `changeDate` is emitted when cleared fields are filled with the same values again
+
 ## 0.9.1
 
 ### Patch Changes
